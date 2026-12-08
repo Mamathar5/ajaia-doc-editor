@@ -1,0 +1,42 @@
+import { NextRequest, NextResponse } from "next/server";
+import { resolveRequestUser } from "@/lib/auth";
+import {
+  extractTitleFromFilename,
+  textToTipTapDoc,
+  validateImportFile,
+} from "@/lib/importParser";
+import { createDocument } from "@/lib/store";
+
+export async function POST(request: NextRequest) {
+  const auth = resolveRequestUser(request);
+  if (!auth.ok) {
+    return NextResponse.json({ error: auth.error }, { status: 401 });
+  }
+
+  const formData = await request.formData();
+  const file = formData.get("file");
+
+  if (!(file instanceof File)) {
+    return NextResponse.json(
+      { error: "Please select a .txt or .md file to import." },
+      { status: 400 }
+    );
+  }
+
+  const validation = validateImportFile(file.name);
+  if (!validation.valid) {
+    return NextResponse.json({ error: validation.error }, { status: 400 });
+  }
+
+  const text = await file.text();
+  const content = textToTipTapDoc(text, validation.extension);
+  const title = extractTitleFromFilename(file.name);
+
+  const document = await createDocument({
+    title,
+    content,
+    ownerEmail: auth.user.email,
+  });
+
+  return NextResponse.json({ document }, { status: 201 });
+}

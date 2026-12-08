@@ -1,0 +1,248 @@
+{
+  "users": [
+    {
+      "email": "mamatha@ajaia.demo",
+      "name": "Mamatha",
+      "initials": "MA",
+      "role": "Author"
+    },
+    {
+      "email": "reviewer@ajaia.demo",
+      "name": "Reviewer",
+      "initials": "RE",
+      "role": "Reviewer"
+    }
+  ],
+  "documents": [
+    {
+      "id": "doc-e8626ff8",
+      "title": "Untitled Document",
+      "content": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph"
+          }
+        ]
+      },
+      "ownerEmail": "mamatha@ajaia.demo",
+      "sharedWith": [],
+      "createdAt": "2026-12-08T08:28:31.544Z",
+      "updatedAt": "2026-12-08T08:28:31.544Z"
+    },
+    {
+      "id": "doc-welcome-guide",
+      "title": "Product Specification: Document Editor",
+      "ownerEmail": "mamatha@ajaia.demo",
+      "sharedWith": [
+        "reviewer@ajaia.demo"
+      ],
+      "createdAt": "2026-12-08T07:45:00.000Z",
+      "updatedAt": "2026-12-08T07:45:00.000Z",
+      "content": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "heading",
+            "attrs": {
+              "level": 1
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "Ajaia Document Editor Overview"
+              }
+            ]
+          },
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "Welcome! This workspace demonstrates persistent rich-text editing powered by "
+              },
+              {
+                "type": "text",
+                "text": "TipTap",
+                "marks": [
+                  {
+                    "type": "bold"
+                  }
+                ]
+              },
+              {
+                "type": "text",
+                "text": " and a server-side JSON store."
+              }
+            ]
+          },
+          {
+            "type": "heading",
+            "attrs": {
+              "level": 2
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "Key Capabilities"
+              }
+            ]
+          },
+          {
+            "type": "bulletList",
+            "content": [
+              {
+                "type": "listItem",
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "Switch between demo users in one click from the header."
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "listItem",
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "Import .txt or .md files into editable documents."
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "listItem",
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "Share documents by email with collaborators."
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "doc-q4-notes",
+      "title": "Architecture & Release Notes",
+      "ownerEmail": "mamatha@ajaia.demo",
+      "sharedWith": [],
+      "createdAt": "2026-12-08T07:45:00.000Z",
+      "updatedAt": "2026-12-08T07:45:00.000Z",
+      "content": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "heading",
+            "attrs": {
+              "level": 1
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "Architecture & Release Notes"
+              }
+            ]
+          },
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "Draft notes owned exclusively by Mamatha. Use the Share button to grant access to reviewer@ajaia.demo."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "doc-review-checklist",
+      "title": "Review Feedback Checklist",
+      "ownerEmail": "reviewer@ajaia.demo",
+      "sharedWith": [],
+      "createdAt": "2026-12-08T07:45:00.000Z",
+      "updatedAt": "2026-12-08T07:45:00.000Z",
+      "content": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "heading",
+            "attrs": {
+              "level": 1
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "Review Feedback Checklist"
+              }
+            ]
+          },
+          {
+            "type": "orderedList",
+            "content": [
+              {
+                "type": "listItem",
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "Verify rich text formatting tools and Save."
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "listItem",
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "Test .txt / .md import and error handling."
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "listItem",
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "Confirm shared documents appear under Shared With Me."
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}
