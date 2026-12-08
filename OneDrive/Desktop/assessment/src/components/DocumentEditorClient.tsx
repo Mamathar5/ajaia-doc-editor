@@ -689,6 +689,12 @@ function SaveStatusIndicator({
   justSaved: boolean;
   lastSavedAt: string | null;
 }) {
+  const [hasMounted, setHasMounted] = useState(false);
+
+  useEffect(() => {
+    setHasMounted(true);
+  }, []);
+
   if (saving) {
     return (
       <span
@@ -717,7 +723,7 @@ function SaveStatusIndicator({
   }
 
   let formattedTime = "";
-  if (lastSavedAt) {
+  if (hasMounted && lastSavedAt) {
     try {
       formattedTime = new Intl.DateTimeFormat("en-US", {
         hour: "numeric",

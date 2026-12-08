@@ -55,6 +55,7 @@ export function DashboardClient({
   const [sharedWithMe, setSharedWithMe] =
     useState<DocumentRecord[]>(initialSharedWithMe);
   const [searchQuery, setSearchQuery] = useState("");
+  const [hasMounted, setHasMounted] = useState(false);
   const [loading, setLoading] = useState(false);
   const [creating, setCreating] = useState(false);
   const [importing, setImporting] = useState(false);
@@ -73,6 +74,10 @@ export function DashboardClient({
   const [deleteTarget, setDeleteTarget] = useState<DocumentRecord | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setHasMounted(true);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -170,15 +175,19 @@ export function DashboardClient({
 
     setImporting(true);
     try {
-      const formData = new FormData();
-      formData.append("file", file);
+      const content = await file.text();
 
       const res = await fetch("/api/documents/import", {
         method: "POST",
         headers: {
+          "Content-Type": "application/json",
           "x-user-email": activeUser.email,
         },
-        body: formData,
+        body: JSON.stringify({
+          filename: file.name,
+          content,
+          ownerEmail: activeUser.email,
+        }),
       });
 
       const data = (await res.json()) as {
@@ -526,7 +535,10 @@ export function DashboardClient({
                       </span>
                       <span className="inline-flex items-center gap-1">
                         <Clock className="h-3.5 w-3.5 text-slate-400" />
-                        Updated {formatTimestamp(doc.updatedAt)}
+                        Updated{" "}
+                        {hasMounted
+                          ? formatTimestamp(doc.updatedAt)
+                          : doc.updatedAt.slice(0, 10)}
                       </span>
                     </div>
                   </div>
@@ -651,7 +663,10 @@ export function DashboardClient({
                       </span>
                       <span className="inline-flex items-center gap-1">
                         <Clock className="h-3.5 w-3.5 text-slate-400" />
-                        Updated {formatTimestamp(doc.updatedAt)}
+                        Updated{" "}
+                        {hasMounted
+                          ? formatTimestamp(doc.updatedAt)
+                          : doc.updatedAt.slice(0, 10)}
                       </span>
                     </div>
                   </div>

@@ -6,6 +6,7 @@ import {
   validateImportFile,
 } from "@/lib/importParser";
 import { createDocument } from "@/lib/store";
+import { isKnownDemoUser } from "@/lib/users";
 
 export async function POST(request: NextRequest) {
   try {
@@ -14,40 +15,65 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: auth.error }, { status: 401 });
     }
 
-    let formData: FormData;
+    let body: {
+      filename?: unknown;
+      content?: unknown;
+      ownerEmail?: unknown;
+    };
     try {
-      formData = await request.formData();
+      body = (await request.json()) as {
+        filename?: unknown;
+        content?: unknown;
+        ownerEmail?: unknown;
+      };
     } catch {
       return NextResponse.json(
         {
           error:
-            "Invalid upload payload. Expected multipart/form-data with a .txt or .md file.",
+            "Invalid JSON payload. Expected { filename, content, ownerEmail }.",
         },
         { status: 400 }
       );
     }
 
-    const file = formData.get("file");
-    if (!(file instanceof File)) {
+    if (typeof body.filename !== "string" || !body.filename.trim()) {
       return NextResponse.json(
         { error: "Please select a .txt or .md file to import." },
         { status: 400 }
       );
     }
 
-    const validation = validateImportFile(file.name);
+    if (typeof body.content !== "string") {
+      return NextResponse.json(
+        { error: "File content must be plain text or Markdown." },
+        { status: 400 }
+      );
+    }
+
+    const validation = validateImportFile(body.filename);
     if (!validation.valid) {
       return NextResponse.json({ error: validation.error }, { status: 400 });
     }
 
-    const text = await file.text();
-    const content = textToTipTapDoc(text, validation.extension);
-    const title = extractTitleFromFilename(file.name);
+    let ownerEmail = auth.user.email;
+    if (typeof body.ownerEmail === "string" && body.ownerEmail.trim()) {
+      const candidateOwner = body.ownerEmail.trim().toLowerCase();
+      if (!isKnownDemoUser(candidateOwner)) {
+        return NextResponse.json(
+          { error: `Unknown demo user: ${body.ownerEmail}` },
+          { status: 401 }
+        );
+      }
+      ownerEmail = candidateOwner;
+    }
+
+    const content = textToTipTapDoc(body.content, validation.extension);
+    const title = extractTitleFromFilename(body.filename);
 
     const document = await createDocument({
       title,
       content,
-      ownerEmail: auth.user.email,
+      ownerEmail,
     });
 
     return NextResponse.json({ document }, { status: 201 });
