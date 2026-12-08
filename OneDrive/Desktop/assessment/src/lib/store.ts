@@ -1,4 +1,4 @@
-import { promises as fs } from "node:fs";
+import { constants as fsConstants, promises as fs } from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import type {
@@ -10,6 +10,25 @@ import { DEMO_USERS } from "@/lib/users";
 import { createEmptyTipTapDoc } from "@/lib/importParser";
 
 const DEFAULT_STORE_PATH = path.join(process.cwd(), "data", "store.json");
+const VERCEL_TMP_STORE_PATH = path.join("/tmp", "ajaia-store.json");
+const READ_ONLY_ERROR_CODES = new Set(["EROFS", "EACCES", "EPERM"]);
+
+export type StoreLocation =
+  | string
+  | {
+      storePath?: string;
+      fallbackPath?: string;
+      seedPath?: string;
+      forceVercel?: boolean;
+    };
+
+interface ResolvedLocation {
+  primaryPath: string;
+  fallbackPath: string;
+  seedPath: string;
+  isExplicitCustomPath: boolean;
+  useFallbackDirectly: boolean;
+}
 
 function buildInitialStore(): StoreData {
   const now = new Date().toISOString();
@@ -195,29 +214,136 @@ function enqueueStoreOp<T>(op: () => Promise<T>): Promise<T> {
   return next;
 }
 
-async function ensureStoreFile(storePath: string): Promise<StoreData> {
+function isReadOnlyFsError(err: unknown): boolean {
+  const code = (err as NodeJS.ErrnoException | undefined)?.code;
+  return typeof code === "string" && READ_ONLY_ERROR_CODES.has(code);
+}
+
+function parseStoreJson(raw: string): StoreData {
+  const parsed = JSON.parse(raw) as Partial<StoreData>;
+  if (
+    !parsed ||
+    !Array.isArray(parsed.users) ||
+    !Array.isArray(parsed.documents)
+  ) {
+    throw new Error("Invalid store shape");
+  }
+  return {
+    users: parsed.users.length > 0 ? parsed.users : DEMO_USERS,
+    documents: parsed.documents,
+  };
+}
+
+async function isPathWritable(filePath: string): Promise<boolean> {
+  const dir = path.dirname(filePath);
   try {
-    const raw = await fs.readFile(storePath, "utf8");
-    const parsed = JSON.parse(raw) as Partial<StoreData>;
-    if (
-      !parsed ||
-      !Array.isArray(parsed.users) ||
-      !Array.isArray(parsed.documents)
-    ) {
-      throw new Error("Invalid store shape");
-    }
-    return {
-      users: parsed.users.length > 0 ? parsed.users : DEMO_USERS,
-      documents: parsed.documents,
-    };
+    await fs.access(dir, fsConstants.W_OK);
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
-    if (code === "ENOENT" || err instanceof SyntaxError || (err as Error).message === "Invalid store shape") {
-      const initial = buildInitialStore();
-      await writeStoreAtomic(storePath, initial);
-      return initial;
+    if (code === "ENOENT") {
+      // Directory does not exist yet; check its nearest existing ancestor
+      const parent = path.dirname(dir);
+      if (parent === dir) return false;
+      try {
+        await fs.access(parent, fsConstants.W_OK);
+        return true;
+      } catch {
+        return false;
+      }
     }
-    throw err;
+    return false;
+  }
+
+  try {
+    await fs.access(filePath, fsConstants.W_OK);
+    return true;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    // File does not exist yet, but directory is writable
+    return code === "ENOENT";
+  }
+}
+
+function normalizeLocation(location?: StoreLocation): ResolvedLocation {
+  if (typeof location === "string") {
+    return {
+      primaryPath: location,
+      fallbackPath: VERCEL_TMP_STORE_PATH,
+      seedPath: DEFAULT_STORE_PATH,
+      isExplicitCustomPath: location !== DEFAULT_STORE_PATH,
+      useFallbackDirectly: false,
+    };
+  }
+
+  const primaryPath = location?.storePath ?? DEFAULT_STORE_PATH;
+  const fallbackPath = location?.fallbackPath ?? VERCEL_TMP_STORE_PATH;
+  const seedPath = location?.seedPath ?? DEFAULT_STORE_PATH;
+  const useFallbackDirectly =
+    Boolean(location?.forceVercel) || Boolean(process.env.VERCEL);
+
+  return {
+    primaryPath,
+    fallbackPath,
+    seedPath,
+    isExplicitCustomPath: Boolean(location?.storePath),
+    useFallbackDirectly,
+  };
+}
+
+async function resolveActivePaths(location?: StoreLocation): Promise<{
+  activePath: string;
+  fallbackPath: string;
+  seedPath: string;
+  allowFallback: boolean;
+}> {
+  const resolved = normalizeLocation(location);
+
+  if (resolved.useFallbackDirectly) {
+    return {
+      activePath: resolved.fallbackPath,
+      fallbackPath: resolved.fallbackPath,
+      seedPath: resolved.seedPath,
+      allowFallback: false,
+    };
+  }
+
+  if (resolved.isExplicitCustomPath && !location_has_fallback(location)) {
+    return {
+      activePath: resolved.primaryPath,
+      fallbackPath: resolved.fallbackPath,
+      seedPath: resolved.seedPath,
+      allowFallback: false,
+    };
+  }
+
+  const writable = await isPathWritable(resolved.primaryPath);
+  if (!writable) {
+    return {
+      activePath: resolved.fallbackPath,
+      fallbackPath: resolved.fallbackPath,
+      seedPath: resolved.seedPath,
+      allowFallback: false,
+    };
+  }
+
+  return {
+    activePath: resolved.primaryPath,
+    fallbackPath: resolved.fallbackPath,
+    seedPath: resolved.seedPath,
+    allowFallback: true,
+  };
+}
+
+function location_has_fallback(location?: StoreLocation): boolean {
+  return typeof location === "object" && location !== null && Boolean(location.fallbackPath);
+}
+
+async function loadSeedStore(seedPath: string): Promise<StoreData> {
+  try {
+    const raw = await fs.readFile(seedPath, "utf8");
+    return parseStoreJson(raw);
+  } catch {
+    return buildInitialStore();
   }
 }
 
@@ -228,25 +354,101 @@ async function writeStoreAtomic(
   const dir = path.dirname(storePath);
   await fs.mkdir(dir, { recursive: true });
   const tempPath = `${storePath}.${crypto.randomUUID()}.tmp`;
-  await fs.writeFile(tempPath, JSON.stringify(data, null, 2), "utf8");
-  await fs.rename(tempPath, storePath);
+  try {
+    await fs.writeFile(tempPath, JSON.stringify(data, null, 2), "utf8");
+    await fs.rename(tempPath, storePath);
+  } catch (err) {
+    await fs.rm(tempPath, { force: true }).catch(() => undefined);
+    throw err;
+  }
+}
+
+async function writeStoreWithFallback(
+  targetPath: string,
+  fallbackPath: string,
+  allowFallback: boolean,
+  data: StoreData
+): Promise<void> {
+  try {
+    await writeStoreAtomic(targetPath, data);
+  } catch (err) {
+    if (allowFallback && targetPath !== fallbackPath && isReadOnlyFsError(err)) {
+      await writeStoreAtomic(fallbackPath, data);
+      return;
+    }
+    throw err;
+  }
+}
+
+async function ensureStoreFile(location?: StoreLocation): Promise<{
+  store: StoreData;
+  activePath: string;
+  fallbackPath: string;
+  allowFallback: boolean;
+}> {
+  const { activePath, fallbackPath, seedPath, allowFallback } =
+    await resolveActivePaths(location);
+
+  try {
+    const raw = await fs.readFile(activePath, "utf8");
+    return {
+      store: parseStoreJson(raw),
+      activePath,
+      fallbackPath,
+      allowFallback,
+    };
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    const shouldInitialize =
+      code === "ENOENT" ||
+      err instanceof SyntaxError ||
+      (err as Error).message === "Invalid store shape";
+
+    if (!shouldInitialize) {
+      throw err;
+    }
+
+    const initial =
+      activePath !== seedPath
+        ? await loadSeedStore(seedPath)
+        : buildInitialStore();
+
+    try {
+      await writeStoreAtomic(activePath, initial);
+      return { store: initial, activePath, fallbackPath, allowFallback };
+    } catch (writeErr) {
+      if (allowFallback && activePath !== fallbackPath && isReadOnlyFsError(writeErr)) {
+        await writeStoreAtomic(fallbackPath, initial);
+        return {
+          store: initial,
+          activePath: fallbackPath,
+          fallbackPath,
+          allowFallback: false,
+        };
+      }
+      throw writeErr;
+    }
+  }
 }
 
 export async function readStore(
-  storePath: string = DEFAULT_STORE_PATH
+  location?: StoreLocation
 ): Promise<StoreData> {
-  return enqueueStoreOp(() => ensureStoreFile(storePath));
+  return enqueueStoreOp(async () => {
+    const { store } = await ensureStoreFile(location);
+    return store;
+  });
 }
 
 export async function listDocumentsForUser(
   userEmail: string,
-  storePath: string = DEFAULT_STORE_PATH
+  location?: StoreLocation
 ): Promise<{
   myDocuments: DocumentRecord[];
   sharedWithMe: DocumentRecord[];
 }> {
   const normalized = userEmail.trim().toLowerCase();
-  const store = await readStore(storePath);
+  const store = await readStore(location);
 
   const sorted = [...store.documents].sort(
     (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
@@ -267,13 +469,13 @@ export async function listDocumentsForUser(
 export async function getDocumentForUser(
   id: string,
   userEmail: string,
-  storePath: string = DEFAULT_STORE_PATH
+  location?: StoreLocation
 ): Promise<{
   status: "ok" | "not_found" | "forbidden";
   document?: DocumentRecord;
 }> {
   const normalized = userEmail.trim().toLowerCase();
-  const store = await readStore(storePath);
+  const store = await readStore(location);
   const doc = store.documents.find((item) => item.id === id);
 
   if (!doc) {
@@ -298,10 +500,11 @@ export async function createDocument(
     content?: TipTapDoc;
     ownerEmail: string;
   },
-  storePath: string = DEFAULT_STORE_PATH
+  location?: StoreLocation
 ): Promise<DocumentRecord> {
   return enqueueStoreOp(async () => {
-    const store = await ensureStoreFile(storePath);
+    const { store, activePath, fallbackPath, allowFallback } =
+      await ensureStoreFile(location);
     const now = new Date().toISOString();
     const title = input.title?.trim() || "Untitled Document";
     const doc: DocumentRecord = {
@@ -314,7 +517,7 @@ export async function createDocument(
       updatedAt: now,
     };
     store.documents.unshift(doc);
-    await writeStoreAtomic(storePath, store);
+    await writeStoreWithFallback(activePath, fallbackPath, allowFallback, store);
     return doc;
   });
 }
@@ -326,14 +529,15 @@ export async function updateDocumentForUser(
     title?: string;
     content?: TipTapDoc;
   },
-  storePath: string = DEFAULT_STORE_PATH
+  location?: StoreLocation
 ): Promise<{
   status: "ok" | "not_found" | "forbidden" | "bad_request";
   document?: DocumentRecord;
   error?: string;
 }> {
   return enqueueStoreOp(async () => {
-    const store = await ensureStoreFile(storePath);
+    const { store, activePath, fallbackPath, allowFallback } =
+      await ensureStoreFile(location);
     const index = store.documents.findIndex((item) => item.id === id);
     if (index === -1) {
       return { status: "not_found", error: "Document not found." };
@@ -371,7 +575,7 @@ export async function updateDocumentForUser(
     };
 
     store.documents[index] = updated;
-    await writeStoreAtomic(storePath, store);
+    await writeStoreWithFallback(activePath, fallbackPath, allowFallback, store);
     return { status: "ok", document: updated };
   });
 }
@@ -382,14 +586,15 @@ export async function shareDocumentWithEmail(
   id: string,
   ownerEmail: string,
   targetEmail: string,
-  storePath: string = DEFAULT_STORE_PATH
+  location?: StoreLocation
 ): Promise<{
   status: "ok" | "not_found" | "forbidden" | "bad_request";
   document?: DocumentRecord;
   error?: string;
 }> {
   return enqueueStoreOp(async () => {
-    const store = await ensureStoreFile(storePath);
+    const { store, activePath, fallbackPath, allowFallback } =
+      await ensureStoreFile(location);
     const index = store.documents.findIndex((item) => item.id === id);
     if (index === -1) {
       return { status: "not_found", error: "Document not found." };
@@ -435,7 +640,7 @@ export async function shareDocumentWithEmail(
     };
 
     store.documents[index] = updated;
-    await writeStoreAtomic(storePath, store);
+    await writeStoreWithFallback(activePath, fallbackPath, allowFallback, store);
     return { status: "ok", document: updated };
   });
 }
@@ -444,14 +649,15 @@ export async function unshareDocumentWithEmail(
   id: string,
   ownerEmail: string,
   targetEmail: string,
-  storePath: string = DEFAULT_STORE_PATH
+  location?: StoreLocation
 ): Promise<{
   status: "ok" | "not_found" | "forbidden";
   document?: DocumentRecord;
   error?: string;
 }> {
   return enqueueStoreOp(async () => {
-    const store = await ensureStoreFile(storePath);
+    const { store, activePath, fallbackPath, allowFallback } =
+      await ensureStoreFile(location);
     const index = store.documents.findIndex((item) => item.id === id);
     if (index === -1) {
       return { status: "not_found", error: "Document not found." };
@@ -477,7 +683,7 @@ export async function unshareDocumentWithEmail(
     };
 
     store.documents[index] = updated;
-    await writeStoreAtomic(storePath, store);
+    await writeStoreWithFallback(activePath, fallbackPath, allowFallback, store);
     return { status: "ok", document: updated };
   });
 }
@@ -485,13 +691,14 @@ export async function unshareDocumentWithEmail(
 export async function deleteDocumentForUser(
   id: string,
   userEmail: string,
-  storePath: string = DEFAULT_STORE_PATH
+  location?: StoreLocation
 ): Promise<{
   status: "ok" | "not_found" | "forbidden";
   error?: string;
 }> {
   return enqueueStoreOp(async () => {
-    const store = await ensureStoreFile(storePath);
+    const { store, activePath, fallbackPath, allowFallback } =
+      await ensureStoreFile(location);
     const index = store.documents.findIndex((item) => item.id === id);
     if (index === -1) {
       return { status: "not_found", error: "Document not found." };
@@ -507,7 +714,7 @@ export async function deleteDocumentForUser(
     }
 
     store.documents.splice(index, 1);
-    await writeStoreAtomic(storePath, store);
+    await writeStoreWithFallback(activePath, fallbackPath, allowFallback, store);
     return { status: "ok" };
   });
 }

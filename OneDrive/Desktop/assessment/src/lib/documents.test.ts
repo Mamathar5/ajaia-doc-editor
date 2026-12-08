@@ -6,6 +6,7 @@ import {
   createDocument,
   deleteDocumentForUser,
   listDocumentsForUser,
+  readStore,
   shareDocumentWithEmail,
   updateDocumentForUser,
 } from "@/lib/store";
@@ -156,5 +157,68 @@ describe("document store & sharing workflow", () => {
     expect(markdown).toContain("# Release Readiness");
     expect(markdown).toContain("## Checklist");
     expect(markdown).toContain("- Verify save indicator in the editor");
+  });
+
+  it("falls back to /tmp-style store initialized from seed data in serverless or read-only environments", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "ajaia-vercel-test-"));
+    tempDirs.push(dir);
+
+    const seedPath = path.join(dir, "seed-store.json");
+    const fallbackPath = path.join(dir, "tmp-ajaia-store.json");
+
+    // Create a seed file containing a custom seeded document
+    await createDocument(
+      { title: "Bundled Seed Document", ownerEmail: "mamatha@ajaia.demo" },
+      seedPath
+    );
+
+    // 1. Serverless (VERCEL) mode cold-start seeds fallbackPath from seedPath
+    const vercelLoc = {
+      storePath: seedPath,
+      fallbackPath,
+      seedPath,
+      forceVercel: true,
+    };
+    const seeded = await readStore(vercelLoc);
+    expect(
+      seeded.documents.some((doc) => doc.title === "Bundled Seed Document")
+    ).toBe(true);
+
+    // Mutations write to fallbackPath without altering seedPath
+    await createDocument(
+      { title: "Runtime Serverless Doc", ownerEmail: "mamatha@ajaia.demo" },
+      vercelLoc
+    );
+    const runtimeStore = await readStore(vercelLoc);
+    expect(
+      runtimeStore.documents.some((doc) => doc.title === "Runtime Serverless Doc")
+    ).toBe(true);
+    const untouchedSeed = await readStore(seedPath);
+    expect(
+      untouchedSeed.documents.some(
+        (doc) => doc.title === "Runtime Serverless Doc"
+      )
+    ).toBe(false);
+
+    // 2. Read-only primary file automatically falls back to fallbackPath
+    await fs.chmod(seedPath, 0o444);
+    try {
+      await createDocument(
+        { title: "ReadOnly Fallback Doc", ownerEmail: "reviewer@ajaia.demo" },
+        { storePath: seedPath, fallbackPath, seedPath }
+      );
+      const afterReadOnly = await readStore({
+        storePath: seedPath,
+        fallbackPath,
+        seedPath,
+      });
+      expect(
+        afterReadOnly.documents.some(
+          (doc) => doc.title === "ReadOnly Fallback Doc"
+        )
+      ).toBe(true);
+    } finally {
+      await fs.chmod(seedPath, 0o666);
+    }
   });
 });
